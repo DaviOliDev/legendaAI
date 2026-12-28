@@ -35,12 +35,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(state)
         video = read(intent)
         setContent {
-            MaterialTheme(darkColorScheme(primary = Color(0xFFA594FF), background = Color(0xFF0D0C12))) {
+            MaterialTheme(darkColorScheme(primary = Color(0xFF2EE6C5), onPrimary = Color(0xFF00201A), background = Color(0xFF0E1113), surface = Color(0xFF15191C), onSurface = Color(0xFFE8ECEF))) {
                 Surface(Modifier.fillMaxSize()) {
                     val pick = rememberLauncherForActivityResult(OpenDocument()) { if (it != null) video = it }
                     val current = video
                     if (current == null) Box(Modifier.fillMaxSize(), Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Legend AI", Modifier.padding(24.dp), fontSize = 34.sp)
                         Button({ pick.launch(arrayOf("video/*")) }, Modifier.height(64.dp)) { Text("Selecionar vídeo", fontSize = 20.sp) }
+                    }
                     } else key(current) { Player(current) { video = null } }
                 }
             }
@@ -106,8 +109,8 @@ class MainActivity : ComponentActivity() {
 
         val screen = LocalConfiguration.current
         val landscape = screen.screenWidthDp > screen.screenHeightDp
-        val width = if (full) screen.screenWidthDp.toFloat() else screen.screenWidthDp * 0.8f
-        val height = minOf(width / ratio, screen.screenHeightDp * if (full) 0.8f else if (landscape) 0.55f else 0.5f)
+        val width = if (full) screen.screenWidthDp.toFloat() else screen.screenWidthDp - 16f
+        val height = minOf(width / ratio, screen.screenHeightDp * if (full) 0.85f else if (landscape) 0.65f else 0.62f)
 
         val caption: @Composable () -> Unit = {
             val t = position - offset

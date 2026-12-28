@@ -1,25 +1,17 @@
-# Legend AI 0.5 (player, legendas e transcrição local; sem tradução)
-Não compilado nem testado.
+# LegendAI5
+Não compilado no ambiente de desenvolvimento e não testado em celular ou Windows.
 
-## Gerar o APK
-- GitHub: crie um repositório privado, envie o conteúdo desta pasta (confira se `.github/workflows/apk.yml` foi junto),
-  abra Actions > APK e baixe o artefato LegendAI-apk. Só o código é enviado.
-- Android Studio: abra a pasta, use Gradle 8.9 e JDK 17, depois Build > Build APK.
+## APK
+Envie esta pasta (com .github) ao GitHub > Actions > APK > baixe LegendAI5-apk. Se não atualizar, desinstale o anterior.
 
-## Instalar
-Descompacte, toque no app-debug.apk no celular e autorize a instalação de fonte desconhecida.
+## Modo celular (offline)
+Importe ggml-tiny-q5_1.bin e/ou ggml-base-q5_1.bin de https://huggingface.co/ggerganov/whisper.cpp/tree/main
+Em cada modelo, use "Testar velocidade neste vídeo" (vídeo com fala no 1º minuto). Deixe o celular esfriar entre os testes.
 
-## Usar
-Selecionar vídeo > Abrir legenda SRT ou VTT. O app não pede permissão de internet.
-Os formatos aceitos dependem dos codecs do Media3 e do aparelho; alguns AVI e MOV podem falhar.
-
-## Modelos de IA
-Baixe no navegador e depois use "Importar modelo Whisper" no app (ficam em files/models/whisper):
-- Recomendado: ggml-base-q5_1.bin, cerca de 60 MB
-- Mais rápido, menos preciso: ggml-tiny-q5_1.bin, cerca de 32 MB
-- https://huggingface.co/ggerganov/whisper.cpp/tree/main
-Mantenha o app aberto durante a transcrição. Desinstalar o app apaga o modelo importado.
-
-## Aquecimento
-Em aquecimento severo, o app pausa antes de cada bloco e antes de cada janela de até 30 s do Whisper.
-Uma janela já em processamento termina antes da pausa. Não testado no aparelho.
+## Modo PC (Windows)
+1. Instale Python 3.11 ou 3.12 (python.org).
+2. Abra servidor/iniciar.bat. A primeira vez baixa bibliotecas e o modelo "small" (precisa de internet).
+3. Permita o acesso no firewall apenas em rede privada.
+4. No app: "No PC", digite o IPv4 mostrado e a CHAVE, abra um vídeo e toque em "Transcrever no PC".
+PC e celular precisam estar na mesma rede. O áudio e a chave vão por HTTP sem criptografia: use só na sua rede de casa.
+Teste: transcreva um vídeo de 1 minuto; a janela do servidor deve mostrar "POST /transcribe ... 200".

@@ -28,6 +28,12 @@ fun TranscribePanel(uri: Uri, visible: Boolean, onCues: (List<Cue>) -> Unit) {
     var message by remember { mutableStateOf("") }
     var importing by remember { mutableStateOf(false) }
 
+    val prefs = remember { context.getSharedPreferences("legend", 0) }
+    var remote by remember { mutableStateOf(prefs.getBoolean("remote", false)) }
+    var host by remember { mutableStateOf(prefs.getString("host", "")!!) }
+    var key by remember { mutableStateOf(prefs.getString("key", "")!!) }
+    fun mode(pc: Boolean) { remote = pc; prefs.edit().putBoolean("remote", pc).apply() }
+
     fun cancel() { job?.let { it.cancel(); stage = "Cancelando..." } }
     DisposableEffect(Unit) { onDispose { cancel() } }
     DisposableEffect(job != null) { view.keepScreenOn = job != null; onDispose { view.keepScreenOn = false } }
@@ -44,7 +50,7 @@ fun TranscribePanel(uri: Uri, visible: Boolean, onCues: (List<Cue>) -> Unit) {
                     val magic = ByteArray(4).also { b -> java.io.DataInputStream(file.inputStream()).use { it.readFully(b) } }
                     // GGML_FILE_MAGIC 0x67676d6c gravado em little-endian
                     check(magic.contentEquals(byteArrayOf(0x6c, 0x6d, 0x67, 0x67))) { "não é um modelo ggml" }
-                    check(file.renameTo(File(dir, "modelo.bin"))) { "não foi possível salvar" }
+                    check(file.renameTo(File(dir, "modelo-${file.length() / 1_000_000}MB.bin"))) { "não foi possível salvar" }
                 }
                 part?.delete()
                 main.execute { model = installed(); importing = false; message = result.fold({ "Modelo instalado" }, { "Falha na importação: ${it.message}" }) }
@@ -52,9 +58,9 @@ fun TranscribePanel(uri: Uri, visible: Boolean, onCues: (List<Cue>) -> Unit) {
         }
     }
 
-    fun start(file: File) {
+    fun start(file: File?, bench: Boolean = false) {
         val cpu = runCatching { File("/proc/cpuinfo").readText() }.getOrDefault("")
-        if ("asimddp" !in cpu || "asimdhp" !in cpu) { message = "Processador sem os recursos exigidos (dotprod/fp16)"; return }
+        if (file != null && ("asimddp" !in cpu || "asimdhp" !in cpu)) { message = "Processador sem os recursos exigidos (dotprod/fp16)"; return }
         runCatching { Whisper.executor }.onFailure { message = "Falha ao carregar a biblioteca nativa: ${it.message}"; return }
         val power = context.getSystemService(android.os.PowerManager::class.java)
         fun heat() = if (android.os.Build.VERSION.SDK_INT >= 29) power.currentThermalStatus else 0
@@ -65,13 +71,14 @@ fun TranscribePanel(uri: Uri, visible: Boolean, onCues: (List<Cue>) -> Unit) {
             var handle = 0L
             val result = runCatching {
                 if (stop.cancelled) return@runCatching
-                handle = Whisper.open(file.path)
-                check(handle != -1L) { "Este modelo só entende inglês. Importe um sem .en no nome" }
-                check(handle != 0L) { "Não foi possível carregar o modelo (inválido ou pesado demais)" }
+                if (file != null) handle = Whisper.load(file)
+                var benchDone = false
+                var times = ""
+                var best = Long.MAX_VALUE
                 main.execute { stage = "Extraindo áudio..." }
                 val all = mutableListOf<Cue>()
                 var language = "auto"
-                decodeAudio(app, uri, { stop.cancelled }) { audio, startMs, total ->
+                decodeAudio(app, uri, { stop.cancelled || benchDone }) { audio, startMs, total ->
                     fun report(p: Int) {
                         val done = if (total > 0) ((startMs + audio.size / 16 * p / 100) * 100 / total).toInt().coerceIn(0, 99) else null
                         main.execute { if (!stop.cancelled) percent = done; if (!stop.cancelled) stage = "Reconhecendo falas..." + if (language == "auto") "" else " ($language)" }
@@ -87,10 +94,24 @@ fun TranscribePanel(uri: Uri, visible: Boolean, onCues: (List<Cue>) -> Unit) {
                         }
                         if (paused) main.execute { if (!stop.cancelled) stage = "Reconhecendo falas..." }
                     }
-                    cool()
+                    if (file != null) cool()
                     if (stop.cancelled) return@decodeAudio
                     val input = if (audio.size < 17600) audio.copyOf(17600) else audio
-                    val bytes = Whisper.run(handle, input, language, { if (it < 0) cool() else report(it) }, stop.handle, if (heat() >= 2) 2 else 4)
+                    if (bench) {
+                        val sample = input.copyOf(minOf(input.size, 16000 * 30))
+                        for (n in listOf(2, 4, 6)) {
+                            cool()
+                            if (stop.cancelled) break
+                            val t0 = android.os.SystemClock.elapsedRealtime()
+                            checkNotNull(Whisper.run(handle, sample, "auto", { if (it < 0) cool() }, stop.handle, n)) { "Teste interrompido" }
+                            val ms = android.os.SystemClock.elapsedRealtime() - t0
+                            times += "$n threads: ${ms / 1000.0} s\n"
+                            if (ms < best) { best = ms; prefs.edit().putInt("threads", n).apply() }
+                        }
+                        benchDone = true
+                        return@decodeAudio
+                    }
+                    val bytes = if (file == null) sendToPc(host, key, input, language, stop) else Whisper.run(handle, input, language, { if (it < 0) cool() else report(it) }, stop.handle, if (heat() >= 2) 2 else prefs.getInt("threads", 4))
                     if (stop.cancelled) return@decodeAudio
                     val lines = checkNotNull(bytes) { "Falha no reconhecimento" }.decodeToString().lines()
                     val found = lines.drop(1).mapNotNull { line ->
@@ -111,9 +132,8 @@ fun TranscribePanel(uri: Uri, visible: Boolean, onCues: (List<Cue>) -> Unit) {
                     main.execute { if (!stop.cancelled) stage = "Extraindo áudio..." }
                 }
                 val count = all.size
-                main.execute { message = if (count == 0) "Nenhuma fala reconhecida" else "$count trechos, idioma: $language" }
+                main.execute { message = if (bench) times + "O mais rápido foi salvo" else if (count == 0) "Nenhuma fala reconhecida" else "$count trechos, idioma: $language" }
             }
-            if (handle != 0L && handle != -1L) Whisper.close(handle)
             stop.free()
             main.execute {
                 if (stop.cancelled) message = "Cancelado (o texto parcial foi mantido)"
@@ -142,10 +162,24 @@ fun TranscribePanel(uri: Uri, visible: Boolean, onCues: (List<Cue>) -> Unit) {
 
     if (visible) Column(horizontalAlignment = Alignment.CenterHorizontally) {
         val m = model
-        if (m == null) Button({ picker.launch(arrayOf("*/*")) }, enabled = !importing) { Text("Importar modelo Whisper") }
+        Row {
+            TextButton({ mode(false) }) { Text(if (!remote) "● No celular" else "No celular") }
+            TextButton({ mode(true) }) { Text(if (remote) "● No PC" else "No PC") }
+        }
+        if (remote) {
+            OutlinedTextField(host, { host = it; prefs.edit().putString("host", it).apply() }, label = { Text("IP do PC") }, singleLine = true)
+            OutlinedTextField(key, { key = it; prefs.edit().putString("key", it).apply() }, label = { Text("Chave") }, singleLine = true)
+            Button({ start(null) }, enabled = job == null && host.isNotBlank()) { Text("Transcrever no PC") }
+        } else if (m == null) Button({ picker.launch(arrayOf("*/*")) }, enabled = !importing) { Text("Importar modelo Whisper") }
         else {
             Button({ start(m) }, enabled = job == null) { Text("Transcrever falas") }
-            TextButton({ m.delete(); model = installed() }, enabled = job == null) { Text("Excluir modelo (${m.length() / 1_000_000} MB)") }
+            TextButton({ picker.launch(arrayOf("*/*")) }) { Text("Importar outro modelo") }
+            TextButton({
+                val all = dir.listFiles { f -> f.extension == "bin" }!!.sortedBy { it.name }
+                model = all[(all.indexOf(m) + 1) % all.size]
+            }) { Text("Em uso: ${m.name} (tocar para trocar)") }
+            TextButton({ start(m, true) }, enabled = job == null) { Text("Testar velocidade neste vídeo") }
+            TextButton({ Whisper.executor.execute { Whisper.unload() }; m.delete(); model = installed() }, enabled = job == null) { Text("Excluir modelo (${m.length() / 1_000_000} MB)") }
         }
         if (message.isNotEmpty()) Text(message)
     }

@@ -7,7 +7,7 @@ android {
     namespace = "app.legendai"
     compileSdk = 34
     ndkVersion = "26.1.10909125"
-    defaultConfig { applicationId = "app.legendai"; minSdk = 26; targetSdk = 34; versionCode = 5; versionName = "0.5"
+    defaultConfig { applicationId = "app.legendai"; minSdk = 26; targetSdk = 34; versionCode = 6; versionName = "5.0"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild { cmake { arguments += "-DCMAKE_BUILD_TYPE=Release" } }
     }
